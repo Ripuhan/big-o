@@ -358,7 +358,7 @@ export function SyncSettings({
         <div>
           <h2 className="text-sm font-semibold">Local Data Backup</h2>
           <p className="text-xs text-[var(--text-muted)] mt-0.5">
-            All progress lives safely in <code className="font-mono">server/data/user-state.json</code>. Export anytime.
+            Every account stores its own progress separately in private cloud storage. Export a JSON backup anytime.
           </p>
           {backupMsg && <p className="text-xs text-[var(--accent)] mt-1">{backupMsg}</p>}
         </div>

@@ -169,6 +169,13 @@ export interface LeetCodeSnapshot {
   recentAcNote: string;
 }
 
+export interface AuthUser {
+  id: string;
+  username: string;
+  displayName: string;
+  createdAt: string;
+}
+
 export interface UserState {
   version: number;
   updatedAt?: string;

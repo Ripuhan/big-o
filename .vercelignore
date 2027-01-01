@@ -4,5 +4,7 @@ dist
 .env
 .env.*
 server/data/user-state.json
+server/data/auth.json
+server/data/users
 big-O.app
 macos

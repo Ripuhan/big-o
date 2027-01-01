@@ -7,16 +7,27 @@ import {
   bumpActivity,
   computeNextRevision,
   defaultState,
+  hashPassword,
   loadCurriculum,
-  readState,
+  normalizeUsername,
+  readAuthDb,
+  readLegacyState,
+  readUserState,
+  signSessionToken,
   storageMode,
   todayISO,
-  writeState,
+  validateUsername,
+  verifyPassword,
+  verifySessionToken,
+  writeAuthDb,
+  writeUserState,
 } from './store.mjs';
 import { syncCodeforces, syncLeetCode } from './sync.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DIST_DIR = path.join(__dirname, '..', 'dist');
+const COOKIE_NAME = 'bigo_session';
+const SESSION_MAX_AGE_SEC = 90 * 24 * 60 * 60;
 
 const curriculum = loadCurriculum();
 const problemById = new Map();
@@ -38,6 +49,50 @@ for (const lec of curriculum.lectures) {
   }
 }
 
+function parseCookies(req) {
+  const raw = req.headers.cookie || '';
+  const out = {};
+  for (const part of raw.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx === -1) continue;
+    const k = part.slice(0, idx).trim();
+    const v = part.slice(idx + 1).trim();
+    if (k) out[k] = decodeURIComponent(v);
+  }
+  return out;
+}
+
+function isSecureRequest(req) {
+  return Boolean(process.env.VERCEL || req.secure || req.headers['x-forwarded-proto'] === 'https');
+}
+
+function setSessionCookie(req, res, token) {
+  const parts = [
+    `${COOKIE_NAME}=${encodeURIComponent(token)}`,
+    'Path=/',
+    'HttpOnly',
+    'SameSite=Lax',
+    `Max-Age=${SESSION_MAX_AGE_SEC}`,
+  ];
+  if (isSecureRequest(req)) parts.push('Secure');
+  res.setHeader('Set-Cookie', parts.join('; '));
+}
+
+function clearSessionCookie(req, res) {
+  const parts = [`${COOKIE_NAME}=`, 'Path=/', 'HttpOnly', 'SameSite=Lax', 'Max-Age=0'];
+  if (isSecureRequest(req)) parts.push('Secure');
+  res.setHeader('Set-Cookie', parts.join('; '));
+}
+
+function publicUser(u) {
+  return {
+    id: u.id,
+    username: u.username,
+    displayName: u.displayName || u.username,
+    createdAt: u.createdAt,
+  };
+}
+
 const app = express();
 app.use(express.json({ limit: '5mb' }));
 app.use('/api', (_req, res, next) => {
@@ -48,6 +103,30 @@ app.use('/api', (_req, res, next) => {
 });
 
 const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
+
+async function resolveSession(req) {
+  const cookies = parseCookies(req);
+  const token = cookies[COOKIE_NAME];
+  if (!token) return null;
+  const authDb = await readAuthDb();
+  const uid = verifySessionToken(token, authDb);
+  if (!uid) return null;
+  const user = authDb.users[uid];
+  if (!user) return null;
+  return { user, authDb };
+}
+
+const requireAuth = wrap(async (req, res, next) => {
+  const session = await resolveSession(req);
+  if (!session) {
+    return res.status(401).json({ error: 'Sign in required' });
+  }
+  req.userId = session.user.id;
+  req.authUser = session.user;
+  next();
+});
+
+// ---------- Public endpoints ----------
 
 app.get('/api/health', (_req, res) => {
   res.json({
@@ -63,17 +142,123 @@ app.get('/api/curriculum', (_req, res) => {
 });
 
 app.get(
+  '/api/auth/me',
+  wrap(async (req, res) => {
+    const session = await resolveSession(req);
+    if (!session) return res.json({ user: null });
+    res.json({ user: publicUser(session.user) });
+  }),
+);
+
+app.post(
+  '/api/auth/register',
+  wrap(async (req, res) => {
+    const rawUsername = String(req.body?.username || '').trim();
+    const username = normalizeUsername(rawUsername);
+    const password = String(req.body?.password || '');
+
+    if (!validateUsername(username)) {
+      return res.status(400).json({
+        error: 'Username must be 3–24 characters using letters, numbers, underscores, or hyphens.',
+      });
+    }
+    if (password.length < 6) {
+      return res.status(400).json({ error: 'Password must be at least 6 characters.' });
+    }
+    if (password.length > 128) {
+      return res.status(400).json({ error: 'Password is too long.' });
+    }
+
+    const authDb = await readAuthDb();
+    if (authDb.users[username]) {
+      return res.status(409).json({ error: 'That username is already taken. Try signing in instead.' });
+    }
+
+    const user = {
+      id: username,
+      username,
+      displayName: rawUsername || username,
+      passwordHash: hashPassword(password),
+      createdAt: new Date().toISOString(),
+    };
+    authDb.users[username] = user;
+
+    // Lossless owner migration: if legacy single-user state matches this username's saved LC/CF handle,
+    // copy it into this account's isolated store (keeping the legacy copy untouched as a backup).
+    let migratedLegacy = false;
+    if (!authDb.legacyMigratedTo) {
+      const legacy = await readLegacyState();
+      if (legacy) {
+        const legacyLc = normalizeUsername(legacy.handles?.leetcode || '');
+        const legacyCf = normalizeUsername(legacy.handles?.codeforces || '');
+        const hasProgress =
+          Object.keys(legacy.lectures || {}).length > 0 ||
+          Object.keys(legacy.problems || {}).length > 0 ||
+          Boolean(legacyLc || legacyCf);
+        const matchesOwner =
+          hasProgress && (username === legacyLc || username === legacyCf || (!legacyLc && !legacyCf));
+        if (matchesOwner) {
+          await writeUserState(username, legacy);
+          authDb.legacyMigratedTo = username;
+          migratedLegacy = true;
+        }
+      }
+    }
+
+    if (!migratedLegacy) {
+      await writeUserState(username, defaultState());
+    }
+
+    await writeAuthDb(authDb);
+    const token = signSessionToken(username, authDb);
+    setSessionCookie(req, res, token);
+    res.status(201).json({ user: publicUser(user), migratedLegacy });
+  }),
+);
+
+app.post(
+  '/api/auth/login',
+  wrap(async (req, res) => {
+    const username = normalizeUsername(req.body?.username || '');
+    const password = String(req.body?.password || '');
+
+    if (!username || !password) {
+      return res.status(400).json({ error: 'Enter both username and password.' });
+    }
+
+    const authDb = await readAuthDb();
+    const user = authDb.users[username];
+    if (!user || !verifyPassword(password, user.passwordHash)) {
+      return res.status(401).json({ error: 'Invalid username or password.' });
+    }
+
+    const token = signSessionToken(user.id, authDb);
+    setSessionCookie(req, res, token);
+    res.json({ user: publicUser(user) });
+  }),
+);
+
+app.post('/api/auth/logout', (req, res) => {
+  clearSessionCookie(req, res);
+  res.json({ ok: true });
+});
+
+// ---------- Protected per-user endpoints ----------
+
+app.get(
   '/api/state',
-  wrap(async (_req, res) => {
-    const state = await readState();
+  requireAuth,
+  wrap(async (req, res) => {
+    const state = await readUserState(req.userId);
     res.json(state);
   }),
 );
 
 app.patch(
   '/api/settings',
+  requireAuth,
   wrap(async (req, res) => {
-    const state = await readState();
+    const state = await readUserState(req.userId);
     const { handles, theme, dailyGoal, lastSelectedLecture } = req.body || {};
     if (handles && typeof handles === 'object') {
       if (typeof handles.leetcode === 'string') state.handles.leetcode = handles.leetcode.trim();
@@ -92,20 +277,21 @@ app.patch(
     ) {
       state.lastSelectedLecture = Math.round(lastSelectedLecture);
     }
-    await writeState(state);
+    await writeUserState(req.userId, state);
     res.json(state);
   }),
 );
 
 app.patch(
   '/api/lectures/:order',
+  requireAuth,
   wrap(async (req, res) => {
     const order = String(req.params.order);
     const num = Number(order);
     if (!Number.isInteger(num) || num < 1 || num > curriculum.lectures.length) {
       return res.status(400).json({ error: 'Invalid lecture order' });
     }
-    const state = await readState();
+    const state = await readUserState(req.userId);
     const prev = state.lectures[order] || {
       watched: false,
       watchedAt: null,
@@ -142,19 +328,20 @@ app.patch(
     }
 
     state.lectures[order] = next;
-    await writeState(state);
-    res.json({ lecture: next, activity: state.activity });
+    await writeUserState(req.userId, state);
+    res.json({ lecture: next, activity: state.activity, updatedAt: state.updatedAt });
   }),
 );
 
 app.patch(
   '/api/problems/:id',
+  requireAuth,
   wrap(async (req, res) => {
     const id = String(req.params.id);
     if (!problemById.has(id)) {
       return res.status(404).json({ error: 'Problem not found in curriculum' });
     }
-    const state = await readState();
+    const state = await readUserState(req.userId);
     const prev = state.problems[id] || {
       status: 'todo',
       source: 'manual',
@@ -196,13 +383,14 @@ app.patch(
     }
 
     state.problems[id] = next;
-    await writeState(state);
-    res.json({ problem: next, activity: state.activity });
+    await writeUserState(req.userId, state);
+    res.json({ problem: next, activity: state.activity, updatedAt: state.updatedAt });
   }),
 );
 
 app.post(
   '/api/problems/:id/review',
+  requireAuth,
   wrap(async (req, res) => {
     const id = String(req.params.id);
     if (!problemById.has(id)) {
@@ -212,7 +400,7 @@ app.post(
     if (!['again', 'hard', 'good', 'easy'].includes(quality)) {
       return res.status(400).json({ error: 'Invalid quality rating' });
     }
-    const state = await readState();
+    const state = await readUserState(req.userId);
     const prev = state.problems[id] || {
       status: 'solved',
       source: 'manual',
@@ -231,15 +419,16 @@ app.post(
     };
     bumpActivity(state, 'reviews', todayISO(), 1);
     state.problems[id] = next;
-    await writeState(state);
-    res.json({ problem: next, activity: state.activity });
+    await writeUserState(req.userId, state);
+    res.json({ problem: next, activity: state.activity, updatedAt: state.updatedAt });
   }),
 );
 
 app.post(
   '/api/sync',
+  requireAuth,
   wrap(async (req, res) => {
-    const state = await readState();
+    const state = await readUserState(req.userId);
     const lcHandle = typeof req.body?.leetcode === 'string' ? req.body.leetcode.trim() : state.handles.leetcode;
     const cfHandle = typeof req.body?.codeforces === 'string' ? req.body.codeforces.trim() : state.handles.codeforces;
 
@@ -339,15 +528,16 @@ app.post(
     }
 
     await Promise.all(tasks);
-    await writeState(state);
+    await writeUserState(req.userId, state);
     res.json({ report, state });
   }),
 );
 
 app.post(
   '/api/import/leetcode',
+  requireAuth,
   wrap(async (req, res) => {
-    const state = await readState();
+    const state = await readUserState(req.userId);
     const text = String(req.body?.text || '');
     const tokens = text
       .split(/[\s,;\n\r]+/)
@@ -386,23 +576,25 @@ app.post(
         matched.push(id);
       }
     }
-    await writeState(state);
+    await writeUserState(req.userId, state);
     res.json({ matchedCount: matched.length, matched, state });
   }),
 );
 
 app.get(
   '/api/export',
-  wrap(async (_req, res) => {
-    const state = await readState();
+  requireAuth,
+  wrap(async (req, res) => {
+    const state = await readUserState(req.userId);
     res.setHeader('Content-Type', 'application/json');
-    res.setHeader('Content-Disposition', 'attachment; filename="big-o-dsa-backup.json"');
+    res.setHeader('Content-Disposition', `attachment; filename="big-o-${req.userId}-backup.json"`);
     res.send(JSON.stringify(state, null, 2));
   }),
 );
 
 app.post(
   '/api/import',
+  requireAuth,
   wrap(async (req, res) => {
     const incoming = req.body;
     if (!incoming || typeof incoming !== 'object') {
@@ -418,7 +610,7 @@ app.post(
       activity: incoming.activity || {},
       sync: { ...base.sync, ...(incoming.sync || {}) },
     };
-    await writeState(state);
+    await writeUserState(req.userId, state);
     res.json(state);
   }),
 );

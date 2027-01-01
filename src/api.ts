@@ -1,5 +1,6 @@
 import type {
   ActivityDay,
+  AuthUser,
   Curriculum,
   LectureState,
   ProblemState,
@@ -11,17 +12,35 @@ import type {
 async function request<T>(url: string, options?: RequestInit): Promise<T> {
   const res = await fetch(url, {
     cache: 'no-store',
+    credentials: 'same-origin',
     headers: { 'Content-Type': 'application/json', ...(options?.headers || {}) },
     ...options,
   });
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
-    throw new Error(body.error || `Request failed (${res.status})`);
+    const err = new Error(body.error || `Request failed (${res.status})`) as Error & { status?: number };
+    err.status = res.status;
+    throw err;
   }
   return res.json();
 }
 
 export const api = {
+  getMe: () => request<{ user: AuthUser | null }>('/api/auth/me'),
+  register: (username: string, password: string) =>
+    request<{ user: AuthUser; migratedLegacy?: boolean }>('/api/auth/register', {
+      method: 'POST',
+      body: JSON.stringify({ username, password }),
+    }),
+  login: (username: string, password: string) =>
+    request<{ user: AuthUser }>('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ username, password }),
+    }),
+  logout: () =>
+    request<{ ok: boolean }>('/api/auth/logout', {
+      method: 'POST',
+    }),
   getCurriculum: () => request<Curriculum>('/api/curriculum'),
   getState: () => request<UserState>('/api/state'),
   updateSettings: (payload: {

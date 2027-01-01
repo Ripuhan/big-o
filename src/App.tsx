@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   LayoutDashboard,
   ListChecks,
+  LogOut,
   Menu,
   Moon,
   PlaySquare,
@@ -13,6 +14,7 @@ import {
 import { api } from './api';
 import type {
   AppTab,
+  AuthUser,
   Curriculum,
   LectureState,
   Problem,
@@ -21,6 +23,7 @@ import type {
   SyncReport,
   UserState,
 } from './types';
+import { AuthScreen } from './components/AuthScreen';
 import { Sidebar } from './components/Sidebar';
 import { Dashboard } from './components/Dashboard';
 import { LectureView } from './components/LectureView';
@@ -29,6 +32,8 @@ import { RevisionQueue } from './components/RevisionQueue';
 import { SyncSettings } from './components/SyncSettings';
 
 export default function App() {
+  const [authChecked, setAuthChecked] = useState(false);
+  const [user, setUser] = useState<AuthUser | null>(null);
   const [curriculum, setCurriculum] = useState<Curriculum | null>(null);
   const [state, setState] = useState<UserState | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -53,21 +58,56 @@ export default function App() {
     updatedAtRef.current = state?.updatedAt;
   }, [state?.updatedAt]);
 
+  const loadWorkspace = async () => {
+    const [curr, st] = await Promise.all([api.getCurriculum(), api.getState()]);
+    setCurriculum(curr);
+    setState(st);
+    updatedAtRef.current = st.updatedAt;
+    setSelectedLecture(st.lastSelectedLecture || 1);
+    document.documentElement.classList.toggle('dark', st.theme !== 'light');
+    setCloudSyncedAt(new Date().toISOString());
+  };
+
   useEffect(() => {
-    Promise.all([api.getCurriculum(), api.getState()])
-      .then(([curr, st]) => {
-        setCurriculum(curr);
-        setState(st);
-        updatedAtRef.current = st.updatedAt;
-        setSelectedLecture(st.lastSelectedLecture || 1);
-        document.documentElement.classList.toggle('dark', st.theme !== 'light');
-        setCloudSyncedAt(new Date().toISOString());
+    api
+      .getMe()
+      .then(async ({ user: me }) => {
+        setUser(me);
+        if (me) {
+          await loadWorkspace();
+        }
       })
-      .catch((err) => setError(err.message || 'Failed to connect to local API server'));
+      .catch((err) => setError(err.message || 'Failed to connect to server'))
+      .finally(() => setAuthChecked(true));
   }, []);
+
+  const handleAuthenticated = async (authedUser: AuthUser, migratedLegacy?: boolean) => {
+    setError(null);
+    setUser(authedUser);
+    try {
+      await loadWorkspace();
+      if (migratedLegacy) {
+        showToast('Welcome! Your existing progress has been restored to your account.');
+      } else {
+        showToast(`Signed in as @${authedUser.username}`);
+      }
+    } catch (err: any) {
+      setError(err?.message || 'Failed to load workspace');
+    }
+  };
+
+  const handleLogout = async () => {
+    await api.logout().catch(() => {});
+    setUser(null);
+    setState(null);
+    setCloudSyncedAt(null);
+    setLastReport(null);
+    setActiveTab('dashboard');
+  };
 
   // Cross-device live sync: pull fresh state on focus, tab wake, and every 5s while visible
   useEffect(() => {
+    if (!user) return;
     const pullState = async () => {
       if (document.hidden || inFlightRef.current > 0) return;
       const activeTag = (document.activeElement as HTMLElement | null)?.tagName;
@@ -84,8 +124,12 @@ export default function App() {
             return isTyping ? { ...fresh, lectures: prev.lectures } : fresh;
           });
         }
-      } catch {
-        // silent background retry
+      } catch (err: any) {
+        if (err?.status === 401) {
+          setUser(null);
+          setState(null);
+          setCloudSyncedAt(null);
+        }
       }
     };
 
@@ -97,7 +141,7 @@ export default function App() {
       window.removeEventListener('focus', pullState);
       document.removeEventListener('visibilitychange', pullState);
     };
-  }, []);
+  }, [user]);
 
   // Keyboard shortcuts [ and ] when on LectureView (outside inputs)
   useEffect(() => {
@@ -279,6 +323,18 @@ export default function App() {
     showToast('Backup restored');
   };
 
+  if (!authChecked) {
+    return (
+      <div className="h-full flex items-center justify-center bg-[#111010]">
+        <div className="text-xs font-mono text-[#9c968d] animate-pulse">Loading big-O…</div>
+      </div>
+    );
+  }
+
+  if (!user && !error) {
+    return <AuthScreen onAuthenticated={handleAuthenticated} />;
+  }
+
   if (error) {
     return (
       <div className="h-full flex items-center justify-center p-6">
@@ -393,6 +449,17 @@ export default function App() {
               title={`Switch to ${state.theme === 'dark' ? 'light' : 'dark'} theme`}
             >
               {state.theme === 'dark' ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
+            </button>
+
+            <button
+              onClick={handleLogout}
+              className="inline-flex items-center gap-1.5 text-xs px-2.5 py-1.5 rounded-lg border border-[var(--border)] hover:bg-[var(--surface-elevated)] text-[var(--text-muted)] hover:text-[var(--text)] cursor-pointer"
+              title={`Signed in as @${user?.username} — Sign out`}
+            >
+              <span className="hidden lg:inline font-mono text-[11px] max-w-[90px] truncate">
+                @{user?.username}
+              </span>
+              <LogOut className="w-3.5 h-3.5" />
             </button>
           </div>
         </header>
