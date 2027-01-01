@@ -27,7 +27,8 @@ import { syncCodeforces, syncLeetCode } from './sync.mjs';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DIST_DIR = path.join(__dirname, '..', 'dist');
 const COOKIE_NAME = 'bigo_session';
-const SESSION_MAX_AGE_SEC = 90 * 24 * 60 * 60;
+const SESSION_MAX_AGE_SEC = 400 * 24 * 60 * 60; // 400 days (browser maximum)
+const SLIDING_REFRESH_MS = 350 * 24 * 60 * 60 * 1000; // renew if <350 days left
 
 const curriculum = loadCurriculum();
 const problemById = new Map();
@@ -67,19 +68,28 @@ function isSecureRequest(req) {
 }
 
 function setSessionCookie(req, res, token) {
+  const expires = new Date(Date.now() + SESSION_MAX_AGE_SEC * 1000).toUTCString();
   const parts = [
     `${COOKIE_NAME}=${encodeURIComponent(token)}`,
     'Path=/',
     'HttpOnly',
     'SameSite=Lax',
     `Max-Age=${SESSION_MAX_AGE_SEC}`,
+    `Expires=${expires}`,
   ];
   if (isSecureRequest(req)) parts.push('Secure');
   res.setHeader('Set-Cookie', parts.join('; '));
 }
 
 function clearSessionCookie(req, res) {
-  const parts = [`${COOKIE_NAME}=`, 'Path=/', 'HttpOnly', 'SameSite=Lax', 'Max-Age=0'];
+  const parts = [
+    `${COOKIE_NAME}=`,
+    'Path=/',
+    'HttpOnly',
+    'SameSite=Lax',
+    'Max-Age=0',
+    'Expires=Thu, 01 Jan 1970 00:00:00 GMT',
+  ];
   if (isSecureRequest(req)) parts.push('Secure');
   res.setHeader('Set-Cookie', parts.join('; '));
 }
@@ -104,20 +114,36 @@ app.use('/api', (_req, res, next) => {
 
 const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
-async function resolveSession(req) {
+function extractSessionToken(req) {
+  const authHeader = req.headers.authorization || '';
+  if (authHeader.startsWith('Bearer ')) {
+    const bearer = authHeader.slice(7).trim();
+    if (bearer) return bearer;
+  }
   const cookies = parseCookies(req);
-  const token = cookies[COOKIE_NAME];
+  return cookies[COOKIE_NAME] || null;
+}
+
+async function resolveSession(req, res) {
+  const token = extractSessionToken(req);
   if (!token) return null;
   const authDb = await readAuthDb();
-  const uid = verifySessionToken(token, authDb);
-  if (!uid) return null;
-  const user = authDb.users[uid];
+  const verified = verifySessionToken(token, authDb);
+  if (!verified) return null;
+  const user = authDb.users[verified.uid];
   if (!user) return null;
-  return { user, authDb };
+
+  // Sliding device persistence: quietly extend session cookie when <350d remain
+  let refreshedToken = null;
+  if (res && verified.exp - Date.now() < SLIDING_REFRESH_MS) {
+    refreshedToken = signSessionToken(user.id, authDb);
+    setSessionCookie(req, res, refreshedToken);
+  }
+  return { user, authDb, refreshedToken };
 }
 
 const requireAuth = wrap(async (req, res, next) => {
-  const session = await resolveSession(req);
+  const session = await resolveSession(req, res);
   if (!session) {
     return res.status(401).json({ error: 'Sign in required' });
   }
@@ -144,9 +170,12 @@ app.get('/api/curriculum', (_req, res) => {
 app.get(
   '/api/auth/me',
   wrap(async (req, res) => {
-    const session = await resolveSession(req);
+    const session = await resolveSession(req, res);
     if (!session) return res.json({ user: null });
-    res.json({ user: publicUser(session.user) });
+    res.json({
+      user: publicUser(session.user),
+      ...(session.refreshedToken ? { token: session.refreshedToken } : {}),
+    });
   }),
 );
 
@@ -212,7 +241,7 @@ app.post(
     await writeAuthDb(authDb);
     const token = signSessionToken(username, authDb);
     setSessionCookie(req, res, token);
-    res.status(201).json({ user: publicUser(user), migratedLegacy });
+    res.status(201).json({ user: publicUser(user), migratedLegacy, token });
   }),
 );
 
@@ -234,7 +263,7 @@ app.post(
 
     const token = signSessionToken(user.id, authDb);
     setSessionCookie(req, res, token);
-    res.json({ user: publicUser(user) });
+    res.json({ user: publicUser(user), token });
   }),
 );
 

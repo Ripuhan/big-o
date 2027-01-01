@@ -9,11 +9,35 @@ import type {
   UserState,
 } from './types';
 
+const TOKEN_STORAGE_KEY = 'bigo_device_token';
+
+function getStoredToken(): string | null {
+  try {
+    return localStorage.getItem(TOKEN_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function setStoredToken(token: string | null) {
+  try {
+    if (token) localStorage.setItem(TOKEN_STORAGE_KEY, token);
+    else localStorage.removeItem(TOKEN_STORAGE_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
+
 async function request<T>(url: string, options?: RequestInit): Promise<T> {
+  const token = getStoredToken();
   const res = await fetch(url, {
     cache: 'no-store',
     credentials: 'same-origin',
-    headers: { 'Content-Type': 'application/json', ...(options?.headers || {}) },
+    headers: {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(options?.headers || {}),
+    },
     ...options,
   });
   if (!res.ok) {
@@ -26,21 +50,37 @@ async function request<T>(url: string, options?: RequestInit): Promise<T> {
 }
 
 export const api = {
-  getMe: () => request<{ user: AuthUser | null }>('/api/auth/me'),
-  register: (username: string, password: string) =>
-    request<{ user: AuthUser; migratedLegacy?: boolean }>('/api/auth/register', {
+  getMe: async () => {
+    const res = await request<{ user: AuthUser | null; token?: string }>('/api/auth/me');
+    if (res.token) setStoredToken(res.token);
+    if (!res.user) setStoredToken(null);
+    return res;
+  },
+  register: async (username: string, password: string) => {
+    const res = await request<{ user: AuthUser; migratedLegacy?: boolean; token?: string }>(
+      '/api/auth/register',
+      {
+        method: 'POST',
+        body: JSON.stringify({ username, password }),
+      },
+    );
+    if (res.token) setStoredToken(res.token);
+    return res;
+  },
+  login: async (username: string, password: string) => {
+    const res = await request<{ user: AuthUser; token?: string }>('/api/auth/login', {
       method: 'POST',
       body: JSON.stringify({ username, password }),
-    }),
-  login: (username: string, password: string) =>
-    request<{ user: AuthUser }>('/api/auth/login', {
+    });
+    if (res.token) setStoredToken(res.token);
+    return res;
+  },
+  logout: async () => {
+    setStoredToken(null);
+    return request<{ ok: boolean }>('/api/auth/logout', {
       method: 'POST',
-      body: JSON.stringify({ username, password }),
-    }),
-  logout: () =>
-    request<{ ok: boolean }>('/api/auth/logout', {
-      method: 'POST',
-    }),
+    });
+  },
   getCurriculum: () => request<Curriculum>('/api/curriculum'),
   getState: () => request<UserState>('/api/state'),
   updateSettings: (payload: {

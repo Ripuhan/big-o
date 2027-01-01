@@ -124,7 +124,7 @@ export function AuthScreen({ onAuthenticated, onOpenDownloads }: AuthScreenProps
                 spellCheck={false}
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
-                placeholder="e.g. ripuhan"
+                placeholder="e.g. jhon"
                 className="w-full pl-9 pr-3 py-2.5 text-sm rounded-xl bg-[#111010] border border-[#2e2b28] text-[#f2efe9] placeholder:text-[#5c5750] focus:outline-none focus:border-[#ff4f00]"
               />
             </div>
@@ -196,7 +196,7 @@ export function AuthScreen({ onAuthenticated, onOpenDownloads }: AuthScreenProps
         </form>
 
         <p className="text-[11px] text-center text-[#7d776e] leading-relaxed">
-          No OTP or email needed. Every account gets its own saved progress, notes, and LC/CF sync.
+          No OTP needed. This device stays signed in automatically until you sign out.
         </p>
 
         <button

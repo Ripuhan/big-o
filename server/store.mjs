@@ -284,7 +284,7 @@ function getSigningSecret(authDb) {
 }
 
 export function signSessionToken(userId, authDb) {
-  const exp = Date.now() + 90 * 24 * 60 * 60 * 1000; // 90 days
+  const exp = Date.now() + 400 * 24 * 60 * 60 * 1000; // 400 days (browser max persistent session)
   const payload = Buffer.from(JSON.stringify({ uid: userId, exp })).toString('base64url');
   const sig = crypto
     .createHmac('sha256', getSigningSecret(authDb))
@@ -311,7 +311,7 @@ export function verifySessionToken(token, authDb) {
     if (!parsed?.uid || typeof parsed.exp !== 'number' || parsed.exp < Date.now()) {
       return null;
     }
-    return parsed.uid;
+    return { uid: parsed.uid, exp: parsed.exp };
   } catch {
     return null;
   }

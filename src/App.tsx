@@ -12,7 +12,7 @@ import {
   Sun,
   UserCheck,
 } from 'lucide-react';
-import { api } from './api';
+import { api, setStoredToken } from './api';
 import type {
   AppTab,
   AuthUser,
@@ -147,6 +147,7 @@ export default function App() {
         }
       } catch (err: any) {
         if (err?.status === 401) {
+          setStoredToken(null);
           setUser(null);
           setState(null);
           setCloudSyncedAt(null);
