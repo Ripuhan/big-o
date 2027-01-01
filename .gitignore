@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.vercel/
+.env
+.env.*
+server/data/user-state.json
+server/data/*.tmp
+big-O.app/
+.DS_Store
+*.log
