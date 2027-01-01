@@ -1,0 +1,19 @@
+{
+  "appId": "com.ripuhan.bigo",
+  "appName": "big-O",
+  "webDir": "dist",
+  "server": {
+    "url": "https://big-o-dsa.vercel.app",
+    "cleartext": false,
+    "allowNavigation": [
+      "big-o-dsa.vercel.app",
+      "*.youtube.com",
+      "*.youtube-nocookie.com",
+      "*.googlevideo.com"
+    ]
+  },
+  "android": {
+    "backgroundColor": "#141312",
+    "allowMixedContent": false
+  }
+}

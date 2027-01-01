@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Download,
   LayoutDashboard,
   ListChecks,
   LogOut,
@@ -24,6 +25,7 @@ import type {
   UserState,
 } from './types';
 import { AuthScreen } from './components/AuthScreen';
+import { DownloadModal } from './components/DownloadModal';
 import { Sidebar } from './components/Sidebar';
 import { Dashboard } from './components/Dashboard';
 import { LectureView } from './components/LectureView';
@@ -43,9 +45,28 @@ export default function App() {
   const [syncing, setSyncing] = useState(false);
   const [lastReport, setLastReport] = useState<SyncReport | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [downloadOpen, setDownloadOpen] = useState(false);
+  const [deferredInstall, setDeferredInstall] = useState<any>(null);
   const [cloudSyncedAt, setCloudSyncedAt] = useState<string | null>(null);
   const inFlightRef = useRef(0);
   const updatedAtRef = useRef<string | undefined>(undefined);
+
+  useEffect(() => {
+    const onPrompt = (e: Event) => {
+      e.preventDefault();
+      setDeferredInstall(e);
+    };
+    window.addEventListener('beforeinstallprompt', onPrompt);
+    return () => window.removeEventListener('beforeinstallprompt', onPrompt);
+  }, []);
+
+  const handleInstallPwa = async () => {
+    if (!deferredInstall) return;
+    deferredInstall.prompt();
+    await deferredInstall.userChoice.catch(() => {});
+    setDeferredInstall(null);
+    setDownloadOpen(false);
+  };
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -332,7 +353,20 @@ export default function App() {
   }
 
   if (!user && !error) {
-    return <AuthScreen onAuthenticated={handleAuthenticated} />;
+    return (
+      <>
+        <AuthScreen
+          onAuthenticated={handleAuthenticated}
+          onOpenDownloads={() => setDownloadOpen(true)}
+        />
+        <DownloadModal
+          open={downloadOpen}
+          onClose={() => setDownloadOpen(false)}
+          canInstallPwa={Boolean(deferredInstall)}
+          onInstallPwa={handleInstallPwa}
+        />
+      </>
+    );
   }
 
   if (error) {
@@ -444,6 +478,14 @@ export default function App() {
             </button>
 
             <button
+              onClick={() => setDownloadOpen(true)}
+              className="p-2 rounded-lg border border-[var(--border)] hover:bg-[var(--surface-elevated)] text-[var(--text-muted)] hover:text-[var(--text)] cursor-pointer"
+              title="Download big-O for Android, iOS & Mac"
+            >
+              <Download className="w-3.5 h-3.5" />
+            </button>
+
+            <button
               onClick={handleToggleTheme}
               className="p-2 rounded-lg border border-[var(--border)] hover:bg-[var(--surface-elevated)] text-[var(--text-muted)] cursor-pointer"
               title={`Switch to ${state.theme === 'dark' ? 'light' : 'dark'} theme`}
@@ -539,6 +581,13 @@ export default function App() {
           {toast}
         </div>
       )}
+
+      <DownloadModal
+        open={downloadOpen}
+        onClose={() => setDownloadOpen(false)}
+        canInstallPwa={Boolean(deferredInstall)}
+        onInstallPwa={handleInstallPwa}
+      />
     </div>
   );
 }

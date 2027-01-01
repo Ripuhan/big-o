@@ -1,13 +1,14 @@
 import { useState } from 'react';
-import { Eye, EyeOff, Lock, User } from 'lucide-react';
+import { Download, Eye, EyeOff, Lock, User } from 'lucide-react';
 import { api } from '../api';
 import type { AuthUser } from '../types';
 
 interface AuthScreenProps {
   onAuthenticated: (user: AuthUser, migratedLegacy?: boolean) => void;
+  onOpenDownloads: () => void;
 }
 
-export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
+export function AuthScreen({ onAuthenticated, onOpenDownloads }: AuthScreenProps) {
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -197,6 +198,15 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
         <p className="text-[11px] text-center text-[#7d776e] leading-relaxed">
           No OTP or email needed. Every account gets its own saved progress, notes, and LC/CF sync.
         </p>
+
+        <button
+          type="button"
+          onClick={onOpenDownloads}
+          className="w-full py-2 rounded-xl border border-[#2e2b28] hover:bg-[#242220] text-[#d8d3ca] text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+        >
+          <Download className="w-3.5 h-3.5" />
+          Download App (Android · iOS · Mac)
+        </button>
       </div>
     </div>
   );
