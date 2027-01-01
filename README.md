@@ -1,5 +1,7 @@
 # big-O
 
+**Live App:** [https://big-o-dsa.vercel.app](https://big-o-dsa.vercel.app)
+
 A focused full-stack DSA study platform for Apna College's **Complete C++ DSA** playlist (144 ordered lectures), paired with **539 verified LeetCode & Codeforces problems** (350 LC + 189 CF), official YouTube chapters, SM-2 spaced repetition, live profile syncing, and a native macOS app.
 
 ## Features
