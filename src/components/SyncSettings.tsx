@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
@@ -7,11 +7,13 @@ import {
   RefreshCw,
   Upload,
 } from 'lucide-react';
+import { api } from '../api';
 import type { SyncReport, UserState } from '../types';
 import { cfRankColor, RatingChart } from './RatingChart';
 import { Heatmap } from './Heatmap';
 
 interface SyncSettingsProps {
+  username: string;
   state: UserState;
   syncing: boolean;
   lastReport: SyncReport | null;
@@ -22,6 +24,7 @@ interface SyncSettingsProps {
 }
 
 export function SyncSettings({
+  username,
   state,
   syncing,
   lastReport,
@@ -36,6 +39,15 @@ export function SyncSettings({
   const [bulkMsg, setBulkMsg] = useState<string | null>(null);
   const [dailyGoal, setDailyGoal] = useState(state.dailyGoal);
   const [backupMsg, setBackupMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    setLcHandle(state.handles.leetcode);
+    setCfHandle(state.handles.codeforces);
+  }, [state.handles.leetcode, state.handles.codeforces]);
+
+  useEffect(() => {
+    setDailyGoal(state.dailyGoal);
+  }, [state.dailyGoal]);
 
   const lcSnap = state.sync.leetcode;
   const cfSnap = state.sync.codeforces;
@@ -65,7 +77,7 @@ export function SyncSettings({
       <div>
         <h1 className="text-xl font-semibold tracking-tight">LeetCode & Codeforces Sync</h1>
         <p className="text-xs text-[var(--text-muted)] mt-0.5">
-          Link your public handles to automatically detect solved problems, sync streaks, rating history, and tags straight to local storage.
+          Link your own LeetCode &amp; Codeforces handles for <strong>@{username}</strong> — completely separate from every other account.
         </p>
       </div>
 
@@ -363,14 +375,19 @@ export function SyncSettings({
           {backupMsg && <p className="text-xs text-[var(--accent)] mt-1">{backupMsg}</p>}
         </div>
         <div className="flex items-center gap-2">
-          <a
-            href="/api/export"
-            download="big-o-dsa-backup.json"
-            className="inline-flex items-center gap-1.5 text-xs font-medium px-3 py-2 rounded-lg border border-[var(--border)] bg-[var(--surface-elevated)] hover:border-[var(--accent)]"
+          <button
+            type="button"
+            onClick={() =>
+              api
+                .exportBackup(`big-o-${username}-backup.json`)
+                .then(() => setBackupMsg('Backup downloaded.'))
+                .catch(() => setBackupMsg('Export failed.'))
+            }
+            className="inline-flex items-center gap-1.5 text-xs font-medium px-3 py-2 rounded-lg border border-[var(--border)] bg-[var(--surface-elevated)] hover:border-[var(--accent)] cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" />
             Export JSON
-          </a>
+          </button>
           <label className="inline-flex items-center gap-1.5 text-xs font-medium px-3 py-2 rounded-lg border border-[var(--border)] bg-[var(--surface-elevated)] hover:border-[var(--accent)] cursor-pointer">
             <Upload className="w-3.5 h-3.5" />
             Restore JSON

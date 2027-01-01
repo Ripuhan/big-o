@@ -129,4 +129,22 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(state),
     }),
+  exportBackup: async (filename: string) => {
+    const token = getStoredToken();
+    const res = await fetch('/api/export', {
+      cache: 'no-store',
+      credentials: 'same-origin',
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) throw new Error('Export failed');
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  },
 };

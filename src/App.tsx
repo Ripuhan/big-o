@@ -104,6 +104,11 @@ export default function App() {
 
   const handleAuthenticated = async (authedUser: AuthUser, migratedLegacy?: boolean) => {
     setError(null);
+    setState(null);
+    setLastReport(null);
+    setActiveTab('dashboard');
+    setSelectedLecture(1);
+    updatedAtRef.current = undefined;
     setUser(authedUser);
     try {
       await loadWorkspace();
@@ -119,11 +124,15 @@ export default function App() {
 
   const handleLogout = async () => {
     await api.logout().catch(() => {});
+    setStoredToken(null);
     setUser(null);
     setState(null);
     setCloudSyncedAt(null);
     setLastReport(null);
     setActiveTab('dashboard');
+    setSelectedLecture(1);
+    updatedAtRef.current = undefined;
+    document.documentElement.classList.add('dark');
   };
 
   // Cross-device live sync: pull fresh state on focus, tab wake, and every 5s while visible
@@ -408,7 +417,7 @@ export default function App() {
   ];
 
   return (
-    <div className="h-full flex overflow-hidden bg-[var(--bg)] text-[var(--text)]">
+    <div key={user?.id} className="h-full flex overflow-hidden bg-[var(--bg)] text-[var(--text)]">
       <Sidebar
         curriculum={curriculum}
         state={state}
@@ -564,6 +573,7 @@ export default function App() {
 
           {activeTab === 'sync' && (
             <SyncSettings
+              username={user?.username || 'user'}
               state={state}
               syncing={syncing}
               lastReport={lastReport}
